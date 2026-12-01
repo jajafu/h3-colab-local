@@ -160,6 +160,7 @@ function updateQiGpuDisplay() {
     // 区分模型列表：图生图仅展示编辑模型，文生图仅展示 Turbo 加速模型
     const editGroup = $('qiModelGroupEdit');
     const turboGroup = $('qiModelGroupTurbo');
+    const sakuraGroup = $('qiModelGroupSakura');
     if (editGroup) {
       editGroup.hidden = !isImage;
       editGroup.style.display = isImage ? '' : 'none';
@@ -173,6 +174,15 @@ function updateQiGpuDisplay() {
       turboGroup.hidden = isImage;
       turboGroup.style.display = !isImage ? '' : 'none';
       [...turboGroup.children].forEach(opt => {
+        opt.hidden = isImage;
+        opt.disabled = isImage;
+        opt.style.display = !isImage ? '' : 'none';
+      });
+    }
+    if (sakuraGroup) {
+      sakuraGroup.hidden = isImage;
+      sakuraGroup.style.display = !isImage ? '' : 'none';
+      [...sakuraGroup.children].forEach(opt => {
         opt.hidden = isImage;
         opt.disabled = isImage;
         opt.style.display = !isImage ? '' : 'none';
@@ -198,8 +208,8 @@ function updateQiGpuDisplay() {
       if (promptArea) {
         promptArea.placeholder = '描述画面主体、背景、光影细节与艺术风格…\n\n例如：白色背景上放着一个蓝色立方体，柔和光照，固定视角。';
       }
-      if (modelSelect && (modelSelect.value.includes('edit') || !modelSelect.value)) {
-        modelSelect.value = 'qwen-image-2.1-turbo-Q4_K_M.gguf';
+       if (modelSelect && (modelSelect.value.includes('edit') || !modelSelect.value)) {
+         modelSelect.value = 'sakura-image-2.1-turbo-Q4_K_M.gguf';
       }
       if (!isMiniMax() && stepsInput && Number(stepsInput.value) === 20) {
         stepsInput.value = '8';
@@ -740,7 +750,7 @@ function updateQiGpuDisplay() {
     const cfg = Number($('qiCfg')?.value || 1.0);
     const denoise = Number($('qiDenoise')?.value || 0.75);
     const ratio = selectedRatio();
-    const modelFile = $('qiModelFile')?.value || 'qwen-image-2.1-turbo-Q4_K_M.gguf';
+    const modelFile = $('qiModelFile')?.value || 'sakura-image-2.1-turbo-Q4_K_M.gguf';
     const encoder = $('qiEncoder')?.value || 'int8_convrot';
     const negativePrompt = $('qiNegativePrompt')?.value?.trim() || '';
     const gpu = $('qiGpu')?.value || localStorage.getItem('lstudio-qi-gpu') || 'T4';

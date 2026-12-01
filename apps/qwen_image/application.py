@@ -5,7 +5,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from workspace_runtime import ApplicationSpec
-from .remote_qwen_image import DIMENSIONS, MINIMAX_GPUS, MINIMAX_MAX_REFERENCES, MINIMAX_MODEL
+from .remote_qwen_image import (
+    DIMENSIONS,
+    MINIMAX_GPUS,
+    MINIMAX_MAX_REFERENCES,
+    MINIMAX_MODEL,
+    is_sakura_model,
+)
 
 
 class ReferenceImage(BaseModel):
@@ -51,9 +57,11 @@ class QwenImageJobConfig(BaseModel):
         'qwen-image-edit-2511-Q8_0.gguf',
         'qwen_image_edit_2511_fp8mixed.safetensors',
         'qwen_image_edit_fp8_e4m3fn.safetensors',
+        'sakura-image-2.1-turbo-Q4_K_M.gguf',
+        'sakura-image-2.1-turbo-Q5_K_M.gguf',
         MINIMAX_MODEL,
     ] = 'qwen-image-2.1-turbo-Q4_K_M.gguf'
-    encoder: Literal['int8_convrot', 'bf16'] = 'int8_convrot'
+    encoder: Literal['int8_convrot', 'bf16', 'sakura_q4'] = 'int8_convrot'
     steps: int = Field(default=8, ge=1, le=60)
     cfg: float = Field(default=1.0, ge=1.0, le=20.0)
     count: int = Field(default=1, ge=1, le=8, strict=True)
@@ -106,6 +114,14 @@ class QwenImageJobConfig(BaseModel):
         else:
             if self.resolution == '4k' or self.aspect_ratio == '21:9':
                 raise ValueError('4K 和 21:9 仅适用于 MiniMax-H3-Image')
+            if is_sakura_model(self.model_file):
+                if self.references:
+                    raise ValueError('解锁版只支持文字生图，图生图请改用 Qwen-Image-Edit 模型')
+                if self.gpu == 'T4' and self.resolution != 'standard':
+                    raise ValueError('解锁版在 T4（16GB）上只支持标准分辨率，请改用 1024 级画布')
+                self.encoder = 'sakura_q4'
+            elif self.encoder == 'sakura_q4':
+                self.encoder = 'int8_convrot'
             if any(ref.slot > 4 for ref in self.references):
                 raise ValueError('Qwen-Image 的参考图编号必须在 1–4 之间')
         if self.references and self.model_file != MINIMAX_MODEL:

@@ -18,6 +18,22 @@ EDIT_REPO_ID = 'unsloth/Qwen-Image-Edit-2511-GGUF'
 COMFY_ORG_IMAGE_REPO = 'Comfy-Org/Qwen-Image_ComfyUI'
 COMFY_ORG_EDIT_REPO = 'Comfy-Org/Qwen-Image-Edit_ComfyUI'
 GGUF_NODE_REPO = 'https://github.com/leejet/ComfyUI-GGUF.git'
+TE_NODE_REPO = 'https://github.com/pottokao-dotcom/ComfyUI-GGUF-Qwen3VL-TE.git'
+
+# Sakura uncensored stack: official Turbo converted to GGUF plus an abliterated
+# Qwen3-VL-8B text encoder. The vision tower comes from the Heretic encoder repo
+# because Sakura only ships the text weights; the tower is the unmodified original.
+SAKURA_REPO = 'webmp3/Sakura-Qwen-Image-2.1-Turbo-Uncensored-GGUF'
+SAKURA_MMPROJ_REPO = 'pottokao/Qwen-Image-2.1-Text-Encoder-Heretic-GGUF'
+SAKURA_ENCODER_FILE = 'qwen3vl_8b_sakura-Q4_K_M.gguf'
+SAKURA_ENCODER_SOURCE = 'Sakura-TextEncoder-Qwen3VL-8B-Uncensored-4bit-4.68GiB.gguf'
+SAKURA_MMPROJ_FILE = 'mmproj-qwen3vl_8b_sakura-f16.gguf'
+SAKURA_MMPROJ_SOURCE = 'mmproj-qwen3vl_8b_heretic-f16.gguf'
+SAKURA_VAE = 'qwen_image_2.1_vae_bf16.safetensors'
+SAKURA_MODELS = {
+    'sakura-image-2.1-turbo-Q4_K_M.gguf': 'Sakura-Image-2.1-Turbo-Q4_K_M-3.77GiB.gguf',
+    'sakura-image-2.1-turbo-Q5_K_M.gguf': 'Sakura-Image-2.1-Turbo-Q5_K_M-4.60GiB.gguf',
+}
 
 DIFFUSION_MODELS = (
     'qwen-image-2.1-turbo-Q4_K_M.gguf',
@@ -32,6 +48,8 @@ DIFFUSION_MODELS = (
     'qwen-image-edit-2511-Q8_0.gguf',
     'qwen_image_edit_2511_fp8mixed.safetensors',
     'qwen_image_edit_fp8_e4m3fn.safetensors',
+    'sakura-image-2.1-turbo-Q4_K_M.gguf',
+    'sakura-image-2.1-turbo-Q5_K_M.gguf',
 )
 
 EDIT_MODELS = (
@@ -50,6 +68,10 @@ MODEL_ALIASES = {
     'qwen-image-2.1-UC-Q8_0.gguf': 'qwen-image-2.1-turbo-Q8_0.gguf',
     'qwen-image-2.1-UC-BF16.gguf': 'qwen-image-2.1-turbo-Q8_0.gguf',
 }
+
+
+def is_sakura_model(name: str | None) -> bool:
+    return bool(name) and str(name) in SAKURA_MODELS
 
 
 def normalize_model_file(name: str | None, is_edit: bool = False) -> str:
@@ -160,6 +182,13 @@ def files_for(c):
         return [model_entry, encoder_entry, vae_entry]
 
     model = normalize_model_file(c.get('model_file', 'qwen-image-2.1-turbo-Q4_K_M.gguf'))
+    if is_sakura_model(model):
+        return [
+            (SAKURA_REPO, SAKURA_MODELS[model], 'diffusion_models', model),
+            (SAKURA_REPO, SAKURA_ENCODER_SOURCE, 'text_encoders', SAKURA_ENCODER_FILE),
+            (SAKURA_MMPROJ_REPO, SAKURA_MMPROJ_SOURCE, 'text_encoders', SAKURA_MMPROJ_FILE),
+            (SAKURA_REPO, SAKURA_VAE, 'vae'),
+        ]
     encoder_key = c.get('encoder', 'int8_convrot')
     encoder = ENCODER_MODELS.get(encoder_key, ENCODER_MODELS['int8_convrot'])
     return [
@@ -319,9 +348,13 @@ def build_graph(c):
 
     model_file = normalize_model_file(c.get('model_file', 'qwen-image-2.1-turbo-Q4_K_M.gguf'))
     is_gguf = model_file.endswith('.gguf')
+    sakura = is_sakura_model(model_file)
 
-    encoder_key = c.get('encoder', 'int8_convrot')
-    encoder_file = Path(ENCODER_MODELS.get(encoder_key, ENCODER_MODELS['int8_convrot'])).name
+    if sakura:
+        encoder_file = SAKURA_ENCODER_FILE
+    else:
+        encoder_key = c.get('encoder', 'int8_convrot')
+        encoder_file = Path(ENCODER_MODELS.get(encoder_key, ENCODER_MODELS['int8_convrot'])).name
     vae_file = Path(VAE_MODEL).name
 
     g = {}
@@ -330,21 +363,34 @@ def build_graph(c):
     else:
         g['1'] = node('UNETLoader', unet_name=model_file, weight_dtype='default')
 
-    g['2'] = node('CLIPLoader', clip_name=encoder_file, type='qwen_image', device='default')
-    g['3'] = node('VAELoader', vae_name=vae_file)
-    g['4'] = node('CLIPTextEncode', clip=['2', 0], text=prompt)
-    g['5'] = node('CLIPTextEncode', clip=['2', 0], text=negative_prompt)
-
-    if refs:
-        g['20'] = node('LoadImage', image=refs[0]['image_id'])
-        g['21'] = node('ImageScale', image=['20', 0], upscale_method='bicubic', width=width, height=height, crop='center')
-        g['6'] = node('VAEEncode', pixels=['21', 0], vae=['3', 0])
-        effective_denoise = denoise
+    if sakura:
+        g['2'] = node('CLIPLoaderGGUF', clip_name=encoder_file, type='qwen_image')
     else:
-        g['6'] = node('EmptyLatentImage', width=width, height=height, batch_size=count)
-        effective_denoise = 1.0
+        g['2'] = node('CLIPLoader', clip_name=encoder_file, type='qwen_image', device='default')
+    g['3'] = node('VAELoader', vae_name=vae_file)
 
-    latent = ['6', 0]
+    if sakura:
+        # Qwen-Image 2.1's native encoder node is required for the GGUF
+        # Qwen3-VL encoder and returns both conditionings plus an empty latent.
+        g['4'] = node('TextEncodeQwenImage21', clip=['2', 0], prompt=prompt,
+                      negative_prompt=negative_prompt, vae=['3', 0],
+                      resolution=1024)
+        g['6'] = node('EmptyLatentImage', width=width, height=height, batch_size=count)
+        latent = ['6', 0]
+        effective_denoise = 1.0
+    else:
+        g['4'] = node('CLIPTextEncode', clip=['2', 0], text=prompt)
+        g['5'] = node('CLIPTextEncode', clip=['2', 0], text=negative_prompt)
+        if refs:
+            g['20'] = node('LoadImage', image=refs[0]['image_id'])
+            g['21'] = node('ImageScale', image=['20', 0], upscale_method='bicubic', width=width, height=height, crop='center')
+            g['6'] = node('VAEEncode', pixels=['21', 0], vae=['3', 0])
+            effective_denoise = denoise
+        else:
+            g['6'] = node('EmptyLatentImage', width=width, height=height, batch_size=count)
+            effective_denoise = 1.0
+        latent = ['6', 0]
+
     if refs and count > 1:
         g['15'] = node('RepeatLatentBatch', samples=latent, amount=count)
         latent = ['15', 0]
@@ -368,7 +414,8 @@ def build_graph(c):
     if cfg <= 1.0:
         g['13'] = node('BasicGuider', model=['1', 0], conditioning=['4', 0])
     else:
-        g['13'] = node('CFGGuider', model=['1', 0], positive=['4', 0], negative=['5', 0], cfg=cfg)
+        negative = ['4', 1] if sakura else ['5', 0]
+        g['13'] = node('CFGGuider', model=['1', 0], positive=['4', 0], negative=negative, cfg=cfg)
 
     g['7'] = node('SamplerCustomAdvanced',
                   noise=['10', 0],
@@ -404,8 +451,8 @@ def report_results(paths):
     return result
 
 
-def prepare_model(repo, filename, category, downloader, cache=None, loads=None):
-    target = ROOT / 'models' / category / Path(filename).name
+def prepare_model(repo, filename, category, downloader, cache=None, loads=None, local_name=None):
+    target = ROOT / 'models' / category / Path(local_name or filename).name
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         event('prepare', '运行时本地复用模型文件：%s' % target.name)
@@ -418,6 +465,8 @@ def prepare_model(repo, filename, category, downloader, cache=None, loads=None):
     nested = target.parent / filename
     if nested.exists() and nested != target:
         nested.replace(target)
+    if not target.exists():
+        raise RuntimeError('模型文件下载结果无法确认：%s' % target.name)
     elapsed = max(time.monotonic() - started, 0.001)
     size = target.stat().st_size if target.exists() else 0
     event('prepare', '模型文件准备就绪：%s（%.1f 秒）' % (target.name, elapsed))
@@ -455,6 +504,14 @@ def prepare():
         event('prepare', '安装 ComfyUI-GGUF 扩展以支持 Qwen-Image GGUF 量化…')
         subprocess.run(['git', 'clone', '--depth', '1', GGUF_NODE_REPO, str(gguf_node_dir)], check=True)
 
+    sakura = is_sakura_model(c.get('model_file'))
+    te_node_dir = ROOT / 'custom_nodes' / 'ComfyUI-GGUF-Qwen3VL-TE'
+    te_node_added = False
+    if sakura and not te_node_dir.exists():
+        event('prepare', '安装 ComfyUI-GGUF-Qwen3VL-TE 扩展以加载 GGUF 文字编码器…')
+        subprocess.run(['git', 'clone', '--depth', '1', TE_NODE_REPO, str(te_node_dir)], check=True)
+        te_node_added = True
+
     ready_marker = ROOT / '.qwen-image-ready'
     if not ready_marker.exists():
         subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '-r', str(ROOT / 'requirements.txt'), 'gguf', 'huggingface_hub', 'pillow'], check=True)
@@ -468,6 +525,9 @@ def prepare():
     except Exception:
         serving = False
 
+    if te_node_added and serving:
+        raise PreserveRuntimeError('已安装 Sakura 的 GGUF 扩展，但现有 ComfyUI 尚未加载它；请释放当前 Colab 运行时后重新提交')
+
     if minimax:
         if not serving:
             start_comfy()
@@ -477,8 +537,9 @@ def prepare():
             raise PreserveRuntimeError('当前 ComfyUI 缺少 MiniMax H3 Image 节点，请释放旧运行时并重新提交')
 
     from huggingface_hub import hf_hub_download
-    for repo, filename, category in files_for(c):
-        prepare_model(repo, filename, category, hf_hub_download, MODEL_CACHE)
+    for repo, filename, category, *rest in files_for(c):
+        prepare_model(repo, filename, category, hf_hub_download, MODEL_CACHE,
+                      local_name=rest[0] if rest else None)
     if not minimax and not serving:
         start_comfy()
     event('prepare', '模型与 ComfyUI 已就绪')
